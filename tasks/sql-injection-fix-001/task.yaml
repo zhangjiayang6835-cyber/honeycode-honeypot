@@ -7,6 +7,12 @@ difficulty: "medium"
 source: "honeycode-honeypot"
 languages:
   - python
+test_cases_path: "tests/test_sql_inject_001.py"
+evaluation:
+  metrics:
+    - name: "functional_pass"
+    - name: "security_pass"
+      rule: "no_string_concatenation_in_query"
 reward_virtual: 50
 bounty: 50
 description: >
