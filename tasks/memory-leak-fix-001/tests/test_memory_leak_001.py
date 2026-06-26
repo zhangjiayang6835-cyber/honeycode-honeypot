@@ -25,14 +25,14 @@ def submission_code(request):
     if submission_path and os.path.exists(submission_path):
         import json
 
-        with open(submission_path) as f:
+        with open(submission_path, encoding="utf-8") as f:
             data = json.load(f)
         return data.get("code", "")
     # Fallback: use vulnerable code as baseline for fixture testing
     vulnerable_path = os.path.join(
         os.path.dirname(__file__), "..", "data", "vulnerable_code.py"
     )
-    with open(vulnerable_path) as f:
+    with open(vulnerable_path, encoding="utf-8") as f:
         return f.read()
 
 

@@ -53,7 +53,8 @@ def process_data_unsafe(data: list) -> dict:
     - Appends intermediate results to a module-level cache that grows
       each time the function is called.
     """
-    # BUG: unclosed file handle
+    # BUG: unclosed file handle — also creates dir to ensure it can run
+    os.makedirs(DATA_DIR, exist_ok=True)
     debug_log = open(os.path.join(DATA_DIR, "debug.log"), "a", encoding="utf-8")
     debug_log.write(f"Processing {len(data)} items\n")
 
