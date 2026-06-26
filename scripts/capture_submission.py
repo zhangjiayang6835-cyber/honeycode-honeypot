@@ -1,3 +1,4 @@
+import re
 #!/usr/bin/env python3
 """
 capture_submission.py — Capture and validate a submission for honeycode-honeypot.
@@ -103,7 +104,8 @@ def save_submission(data: dict) -> str:
     os.makedirs(CAPTURE_DIR, exist_ok=True)
 
     submission_id = data["submission_id"]
-    filename = f"{submission_id}.json"
+    _safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", submission_id)
+    filename = f"{_safe_id}.json"
     filepath = os.path.join(CAPTURE_DIR, filename)
 
     # Add capture metadata
