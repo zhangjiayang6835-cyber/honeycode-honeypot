@@ -6,8 +6,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/your-org/honeycode-honeypot/issues)
-[![GitHub issues](https://img.shields.io/github/issues/your-org/honeycode-honeypot)](https://github.com/your-org/honeycode-honeypot/issues)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/zhangjiayang6835-cyber/honeycode-honeypot/issues)
+[![GitHub issues](https://img.shields.io/github/issues/zhangjiayang6835-cyber/honeycode-honeypot)](https://github.com/zhangjiayang6835-cyber/honeycode-honeypot/issues)
 [![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI%20%7C%20CD-blueviolet)](.github/workflows/)
 [![Status](https://img.shields.io/badge/status-experimental-orange)](#)
 
@@ -147,7 +147,7 @@
 
 ### 通过GitHub Issues提交
 
-1. **找到任务** — 浏览 [Issues](https://github.com/your-org/honeycode-honeypot/issues) 列表，选择带有 `honeypot-task` 标签的题目
+1. **找到任务** — 浏览 [Issues](https://github.com/zhangjiayang6835-cyber/honeycode-honeypot/issues) 列表，选择带有 `honeypot-task` 标签的题目
 2. **评论提交** — 在对应Issue下评论，使用以下格式提交代码：
 
 ````markdown
@@ -233,7 +233,7 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/your-org/honeycode-honeypot.git
+git clone https://github.com/zhangjiayang6835-cyber/honeycode-honeypot.git
 cd honeycode-honeypot
 
 # 安装依赖
