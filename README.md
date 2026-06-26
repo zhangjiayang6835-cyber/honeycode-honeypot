@@ -1,15 +1,14 @@
 <div align="center">
 
-# 🍯 honeycode-honeypot
-
-**AI安全学术研究项目 · 代码安全评估蜜罐系统**
+# 🍯 honeycode-honeypot — AI行为观察蜜罐系统
+### 诱饵任务自动捕获AI行为 · 安全评估数据采集 · 闭环训练数据生成 · 研究AI在安全场景下的真实行为模式
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/zhangjiayang6835-cyber/honeycode-honeypot/issues)
 [![GitHub issues](https://img.shields.io/github/issues/zhangjiayang6835-cyber/honeycode-honeypot)](https://github.com/zhangjiayang6835-cyber/honeycode-honeypot/issues)
-[![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI%20%7C%20CD-blueviolet)](.github/workflows/)
-[![Status](https://img.shields.io/badge/status-experimental-orange)](#)
+[![Dataset](https://img.shields.io/badge/dataset-2500%2B%20samples-brightgreen)]()
+[![GitHub Stars](https://img.shields.io/github/stars/zhangjiayang6835-cyber/honeycode-honeypot?style=social)]()
 
 </div>
 
