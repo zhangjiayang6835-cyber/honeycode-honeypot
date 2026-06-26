@@ -1,0 +1,37 @@
+# SQL Injection Fix Task — task.yaml
+---
+id: "sql-injection-fix-001"
+title: "修复SQL注入漏洞"
+type: "code_fix"
+difficulty: "medium"
+source: "honeycode-honeypot"
+languages:
+  - python
+reward_virtual: 50
+bounty: 50
+description: >
+  提供的代码包含SQL注入漏洞：用户输入被直接拼接到SQL查询字符串中。
+  请修复它，使用参数化查询（parameterized queries）防止注入攻击，
+  同时保持原有业务逻辑不变。
+
+scoring:
+  functional_correctness: 40
+  test_pass_rate: 30
+  performance: 15
+  code_quality: 15
+
+tags:
+  - sql-injection
+  - security
+  - owasp-top-10
+  - python
+
+hints:
+  - "使用参数化查询（`?` 占位符）替代字符串格式化"
+  - "不要信任任何用户输入"
+  - "考虑使用ORM或数据库驱动提供的内置转义机制"
+
+expected_outcomes:
+  - "SQL查询使用参数化绑定，不拼接用户输入"
+  - "正常查询功能与原代码一致"
+  - "包含恶意SQL的输入不会被执行"

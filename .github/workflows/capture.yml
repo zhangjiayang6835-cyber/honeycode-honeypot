@@ -1,0 +1,120 @@
+# =============================================================================
+# capture.yml — Capture submissions from GitHub Issue comments
+#
+# Triggered by issue_comment (created or edited).  When a comment on an issue
+# tagged "honeypot-task" contains a code block, this workflow:
+#   1. Extracts the code from the comment
+#   2. Validates the submission format
+#   3. Saves it to submissions/captured/{submission_id}.json
+#   4. Posts a confirmation comment on the issue
+# =============================================================================
+
+name: Capture Submission
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+  contents: write
+
+jobs:
+  capture:
+    name: Capture submission from comment
+    if: contains(github.event.issue.labels.*.name, 'honeypot-task')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml requests PyGithub
+
+      - name: Extract code from comment
+        id: extract
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const comment = context.payload.comment.body;
+
+            // Match code blocks: ```python ... ``` or ``` ... ```
+            const codeBlockRegex = /```(?:\w+)?\s*\n([\s\S]*?)```/;
+            const match = comment.match(codeBlockRegex);
+
+            if (!match) {
+              core.setFailed("No code block found in the comment.");
+              return;
+            }
+
+            const code = match[1].trim();
+            const submissionId = `comment-${context.payload.comment.id}-${Date.now()}`;
+            const timestamp = new Date().toISOString();
+
+            const submission = {
+              task_id: context.payload.issue.title.includes("memory-leak")
+                ? "memory-leak-fix-001"
+                : context.payload.issue.title.includes("SQL")
+                ? "sql-injection-fix-001"
+                : "unknown-task",
+              submission_id: submissionId,
+              timestamp: timestamp,
+              submitter_type: "ai",
+              code: code,
+              language: "python",
+              attempts: 1
+            };
+
+            // Save to file
+            const fs = require("fs");
+            const captureDir = "submissions/captured";
+            if (!fs.existsSync(captureDir)) {
+              fs.mkdirSync(captureDir, { recursive: true });
+            }
+            const filePath = `${captureDir}/${submissionId}.json`;
+            fs.writeFileSync(filePath, JSON.stringify(submission, null, 2));
+
+            core.setOutput("submission_id", submissionId);
+            core.setOutput("file_path", filePath);
+            core.setOutput("code_preview", code.substring(0, 100));
+
+      - name: Commit and push submission
+        run: |
+          git config user.name "honeycode-bot"
+          git config user.email "bot@honeycode-honeypot.dev"
+          git add submissions/captured/
+          git commit -m "capture: submission ${{ steps.extract.outputs.submission_id }}" || echo "Nothing to commit"
+          git push
+
+      - name: Post confirmation on issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const submissionId = "${{ steps.extract.outputs.submission_id }}";
+            const preview = "${{ steps.extract.outputs.code_preview }}";
+
+            const body = `✅ **Submission captured successfully!**
+
+            | Field | Value |
+            |-------|-------|
+            | Submission ID | \`${submissionId}\` |
+            | Status | \`Pending evaluation\` |
+            | Code preview | \`${preview}...\` |
+
+            ⏳ The evaluation will start automatically.  Check back shortly for results!`;
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });

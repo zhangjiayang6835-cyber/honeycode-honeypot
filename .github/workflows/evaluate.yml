@@ -1,0 +1,166 @@
+# =============================================================================
+# evaluate.yml — Evaluate captured submissions
+#
+# Triggered by a push to submissions/captured/ (i.e. after capture.yml commits
+# a new submission).  Runs the evaluation script against each new file and
+# posts the result back as an Issue comment.
+# =============================================================================
+
+name: Evaluate Submission
+
+on:
+  push:
+    paths:
+      - "submissions/captured/*.json"
+
+permissions:
+  issues: write
+  contents: write
+
+jobs:
+  evaluate:
+    name: Evaluate captured submission
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # fetch HEAD and parent so we can diff
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml pytest requests PyGithub
+
+      - name: Find new submission files
+        id: find
+        run: |
+          # Get list of JSON files changed in this push
+          CHANGED=$(git diff --name-only HEAD~1 HEAD -- submissions/captured/*.json || echo "")
+          echo "Changed files: $CHANGED"
+          echo "changed_files=$CHANGED" >> "$GITHUB_OUTPUT"
+
+      - name: Evaluate each submission
+        id: evaluate
+        run: |
+          CHANGED="${{ steps.find.outputs.changed_files }}"
+          if [ -z "$CHANGED" ]; then
+            echo "No new submission files to evaluate."
+            exit 0
+          fi
+
+          RESULTS=""
+          for FILE in $CHANGED; do
+            echo "=== Evaluating: $FILE ==="
+            python scripts/evaluate_submission.py "$FILE"
+            EXIT_CODE=$?
+            RESULTS="$RESULTS $FILE:$EXIT_CODE"
+          done
+
+          echo "results=$RESULTS" >> "$GITHUB_OUTPUT"
+
+      - name: Commit evaluation results
+        run: |
+          git config user.name "honeycode-bot"
+          git config user.email "bot@honeycode-honeypot.dev"
+          git add submissions/results/
+          git commit -m "evaluate: results for submission push" || echo "Nothing to commit"
+          git push
+
+      - name: Post evaluation result to Issue
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const path = require("path");
+
+            // Find the latest result file
+            const resultsDir = "submissions/results";
+            if (!fs.existsSync(resultsDir)) {
+              console.log("No results directory found");
+              return;
+            }
+
+            const files = fs.readdirSync(resultsDir)
+              .filter(f => f.endsWith("_result.json"))
+              .sort()
+              .reverse();
+
+            if (files.length === 0) {
+              console.log("No result files found");
+              return;
+            }
+
+            const resultPath = path.join(resultsDir, files[0]);
+            const result = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+
+            const s = result.score;
+            const t = result.tests;
+
+            const gradeEmoji = {
+              gold: "🥇",
+              silver: "🥈",
+              bronze: "🥉",
+              participant: "📋"
+            };
+
+            const body = `## 📊 Evaluation Result
+
+            | Metric | Value |
+            |--------|-------|
+            | **Task** | \`${result.task_id}\` |
+            | **Submission** | \`${result.submission_id}\` |
+            | **Submitter** | ${result.submitter_type} |
+
+            ### Tests
+            - ✅ Passed: **${t.passed}/${t.total}**
+            - ⏱ Time: ${t.elapsed_sec}s
+
+            ### Score Breakdown
+            | Category | Score |
+            |----------|------:|
+            | Test pass rate | ${s.test_pass_rate}% |
+            | Functional correctness | ${s.functional_correctness}/40 |
+            | Performance | ${s.performance}/15 |
+            | Code quality | ${s.code_quality}/15 |
+            | **Total** | **${s.total_score}/100** |
+
+            ### Grade
+            ${gradeEmoji[s.grade] || ""} **${s.grade.toUpperCase()}** — Reward: **${s.reward_virtual} 🪙 honeycoins**
+
+            ---
+            *Evaluated at ${result.evaluated_at}*`;
+
+            // Try to find the original issue by matching task title
+            const taskId = result.task_id;
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              labels: "honeypot-task"
+            });
+
+            const matchingIssue = issues.find(issue =>
+              issue.title.toLowerCase().includes(taskId.replace(/-/g, " ")) ||
+              issue.body?.includes(taskId)
+            );
+
+            if (matchingIssue) {
+              await github.rest.issues.createComment({
+                issue_number: matchingIssue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: body
+              });
+              console.log(`Posted result to issue #${matchingIssue.number}`);
+            } else {
+              console.log("No matching issue found to post result to");
+            }

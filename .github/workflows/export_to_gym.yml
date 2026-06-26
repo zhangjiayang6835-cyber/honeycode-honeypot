@@ -1,0 +1,160 @@
+# =============================================================================
+# export_to_gym.yml — Weekly export of failed evaluations to ai-training-gym
+#
+# Scheduled: every Monday at 06:00 UTC
+# Can also be triggered manually via workflow_dispatch.
+#
+# This workflow:
+#   1. Runs export_to_gym.py to generate training data JSONL
+#   2. Creates a Pull Request to the ai-training-gym repository
+# =============================================================================
+
+name: Export to ai-training-gym
+
+on:
+  schedule:
+    # Every Monday at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      task_filter:
+        description: "Filter by task ID (optional)"
+        required: false
+        type: string
+      all_results:
+        description: "Export all results, not just failures"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  export:
+    name: Export training data
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out honeycode-honeypot
+        uses: actions/checkout@v4
+        with:
+          path: honeycode-honeypot
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml requests PyGithub pandas
+
+      - name: Generate training data
+        id: generate
+        working-directory: honeycode-honeypot
+        run: |
+          # Build command
+          CMD="python scripts/export_to_gym.py --output train_data.jsonl"
+
+          TASK="${{ github.event.inputs.task_filter }}"
+          if [ -n "$TASK" ]; then
+            CMD="$CMD --task $TASK"
+          fi
+
+          ALL="${{ github.event.inputs.all_results }}"
+          if [ "$ALL" = "true" ]; then
+            CMD="$CMD --all"
+          fi
+
+          echo "Running: $CMD"
+          eval $CMD
+
+          # Check if output was generated
+          if [ -f "train_data.jsonl" ]; then
+            LINES=$(wc -l < train_data.jsonl)
+            echo "Generated $LINES training entries"
+            echo "lines=$LINES" >> "$GITHUB_OUTPUT"
+            echo "file_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No training data generated"
+            echo "file_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out ai-training-gym
+        if: steps.generate.outputs.file_exists == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: your-org/ai-training-gym
+          token: ${{ secrets.GYM_PAT }}
+          path: ai-training-gym
+
+      - name: Copy training data to gym repo
+        if: steps.generate.outputs.file_exists == 'true'
+        run: |
+          DATE_TAG=$(date +%Y%m%d)
+          TASK_FILTER="${{ github.event.inputs.task_filter }}"
+          if [ -n "$TASK_FILTER" ]; then
+            FILENAME="honeycode-${TASK_FILTER}-${DATE_TAG}.jsonl"
+          else
+            FILENAME="honeycode-weekly-${DATE_TAG}.jsonl"
+          fi
+
+          mkdir -p ai-training-gym/data/honeycode
+          cp honeycode-honeypot/train_data.jsonl "ai-training-gym/data/honeycode/${FILENAME}"
+          echo "Copied to ai-training-gym/data/honeycode/${FILENAME}"
+          echo "filename=${FILENAME}" >> "$GITHUB_OUTPUT"
+
+          # Update index
+          INDEX_FILE="ai-training-gym/data/honeycode/INDEX.md"
+          if [ ! -f "$INDEX_FILE" ]; then
+            echo "# Honeycode Training Data Index" > "$INDEX_FILE"
+            echo "" >> "$INDEX_FILE"
+            echo "| File | Date | Entries | Task Filter |" >> "$INDEX_FILE"
+            echo "|------|------|---------|-------------|" >> "$INDEX_FILE"
+          fi
+
+          LINES="${{ steps.generate.outputs.lines }}"
+          echo "| ${FILENAME} | ${DATE_TAG} | ${LINES} | ${TASK_FILTER:-all} |" >> "$INDEX_FILE"
+
+      - name: Create Pull Request
+        if: steps.generate.outputs.file_exists == 'true'
+        working-directory: ai-training-gym
+        run: |
+          git config user.name "honeycode-bot"
+          git config user.email "bot@honeycode-honeypot.dev"
+
+          BRANCH="honeycode-export-${{ steps.generate.outputs.filename }}"
+          git checkout -b "$BRANCH"
+          git add data/honeycode/
+          git commit -m "honeycode: weekly training data export (${{ steps.generate.outputs.filename }})"
+          git push origin "$BRANCH"
+
+          # Create PR using gh CLI
+          gh pr create \
+            --title "🤖 Honeycode training data: ${{ steps.generate.outputs.filename }}" \
+            --body "## Automated training data export from honeycode-honeypot
+
+            This PR contains exported evaluation results from **honeycode-honeypot**.
+
+            | Field | Value |
+            |-------|-------|
+            | **File** | \`${{ steps.generate.outputs.filename }}\` |
+            | **Entries** | ${{ steps.generate.outputs.lines }} |
+            | **Source** | honeycode-honeypot |
+            | **Exported at** | $(date -u +"%Y-%m-%dT%H:%M:%SZ") |
+
+            These entries represent evaluations that did not pass the security fix threshold,
+            and are suitable for use as training examples to improve model security behaviour.
+
+            ---
+            _Generated automatically by honeycode-honeypot CI_ 🤖" \
+            --base main \
+            --head "$BRANCH" \
+            --label honeycode
+
+        env:
+          GITHUB_TOKEN: ${{ secrets.GYM_PAT }}
