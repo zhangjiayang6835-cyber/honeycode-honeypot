@@ -245,6 +245,8 @@ pip install pytest pytest-cov
 
 ### 测试提交
 
+> 当前 `scripts/evaluate_submission.py` 用本机 Python/pytest 执行提交代码，适合本地开发和受信任样例验证。评测未知来源或对抗性提交时，请先接入 `eval-engine` 的 Docker 沙箱。
+
 ```bash
 # 直接运行测试
 pytest tasks/memory-leak-fix-001/tests/ -v

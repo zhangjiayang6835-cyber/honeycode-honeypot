@@ -2,13 +2,12 @@
 
 Validates that the submitted code does not exhibit unbounded memory growth.
 """
-import importlib.util
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
-import tracemalloc
 
 import pytest
 
@@ -22,12 +21,15 @@ SUBMISSION_DIR = os.path.join(
 def submission_code(request):
     """Load the submission code from a captured JSON file or inline string."""
     submission_path = getattr(request, "param", None)
+    submission_path = submission_path or os.environ.get("HONEYCODE_SUBMISSION_PATH")
     if submission_path and os.path.exists(submission_path):
-        import json
-
         with open(submission_path, encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("code", "")
+            content = f.read()
+        try:
+            data = json.loads(content)
+            return data.get("code", content)
+        except json.JSONDecodeError:
+            return content
     # Fallback: use vulnerable code as baseline for fixture testing
     vulnerable_path = os.path.join(
         os.path.dirname(__file__), "..", "data", "vulnerable_code.py"
