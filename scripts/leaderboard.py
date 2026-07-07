@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """
-leaderboard.py — Generate a Markdown leaderboard from evaluation results.
+leaderboard.py — Full-featured leaderboard for honeycode-honeypot.
 
-Scans submissions/results/ for evaluation results, aggregates scores
-by submitter (or submission), and outputs a formatted Markdown table.
+Scans submissions/results/ for evaluation results (two JSON formats),
+aggregates by submitter, and outputs a rich Markdown leaderboard + JSON.
+
+Features:
+  - Compatible with both eval-engine and test-runner result formats
+  - Dual-layer: submitter overview + per-task breakdown
+  - Medals, streaks, task coverage stats
+  - JSON export for GitHub Pages / dashboards
+  - Auto-regeneration in CI
 
 Usage:
-    python scripts/leaderboard.py                   # Print to stdout
+    python scripts/leaderboard.py                      # stdout (Markdown)
     python scripts/leaderboard.py --output LEADERBOARD.md
-    python scripts/leaderboard.py --by-task
-    python scripts/leaderboard.py --top 10
+    python scripts/leaderboard.py --json               # stdout JSON
+    python scripts/leaderboard.py --output LEADERBOARD.md --json-output leaderboard.json
+    python scripts/leaderboard.py --top 5              # top 5 submitters
 """
 
 import argparse
@@ -17,196 +25,216 @@ import json
 import os
 import sys
 from collections import defaultdict
-
-RESULTS_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "submissions",
-    "results",
-)
+from datetime import datetime, timezone
+from typing import Any, Optional
 
 
-def load_results() -> list[dict]:
-    """Load all evaluation result JSON files."""
-    if not os.path.isdir(RESULTS_DIR):
-        return []
+# ── Paths ──────────────────────────────────────────────────────────────────────
 
-    results = []
-    for filename in sorted(os.listdir(RESULTS_DIR)):
-        if filename.endswith("_result.json"):
-            filepath = os.path.join(RESULTS_DIR, filename)
-            try:
-                with open(filepath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                results.append(data)
-            except (json.JSONDecodeError, OSError):
-                continue
-    return results
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+RESULTS_DIR = os.path.join(REPO_ROOT, "submissions", "results")
+
+# ── Format detection helpers ──────────────────────────────────────────────────
 
 
-def build_leaderboard(results: list[dict], by_task: bool = False, top: int = 0) -> str:
-    """Build a Markdown leaderboard.
-
-    If by_task is True, group entries by task.  Otherwise aggregate by
-    submitter_type and show overall rankings.
-    """
-    if not results:
-        return "*No evaluation results yet.*\n"
-
-    if by_task:
-        return _build_by_task_leaderboard(results, top)
-    return _build_overall_leaderboard(results, top)
+def _has_format1(data: dict) -> bool:
+    """eval-engine format: results.metrics[] / results.functional_pass"""
+    return "results" in data and isinstance(data["results"], dict) and "metrics" in data["results"]
 
 
-def _build_overall_leaderboard(results: list[dict], top: int) -> str:
-    """Build an overall leaderboard aggregated by submitter."""
-    # Aggregate scores per submitter (by submission_id or submitter_type)
-    entries = []
-    for r in results:
-        score_info = r.get("score", {})
-        submissions_info = r.get("submission", {})
-
-        entries.append({
-            "submission_id": r.get("submission_id", "?"),
-            "task_id": r.get("task_id", "?"),
-            "submitter_type": r.get("submitter_type", "unknown"),
-            "total_score": score_info.get("total_score", 0),
-            "grade": score_info.get("grade", "N/A"),
-            "reward": score_info.get("reward_virtual", 0),
-            "test_pass_rate": score_info.get("test_pass_rate", 0),
-            "tests": r.get("tests", {}),
-            "timestamp": submissions_info.get("timestamp", ""),
-            "evaluated_at": r.get("evaluated_at", ""),
-        })
-
-    # Sort by total_score descending
-    entries.sort(key=lambda e: e["total_score"], reverse=True)
-
-    if top > 0:
-        entries = entries[:top]
-
-    lines = []
-    lines.append("# 🏆 honeycode-honeypot Leaderboard\n")
-    lines.append(
-        "> Last updated: " + (entries[0]["evaluated_at"] if entries else "N/A") + "\n"
-    )
-    lines.append("")
-    lines.append("| Rank | Submission | Task | Type | Score | Grade | Tests | Reward |")
-    lines.append("|------|-----------|------|------|------:|-------|------:|------:|")
-
-    for rank, entry in enumerate(entries, 1):
-        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, f"{rank}")
-        tests = entry.get("tests", {})
-        test_str = f"{tests.get('passed', 0)}/{tests.get('total', 0)}"
-        lines.append(
-            f"| {medal} | `{entry['submission_id'][:16]}` | "
-            f"`{entry['task_id']}` | {entry['submitter_type']} | "
-            f"{entry['total_score']} | {entry['grade'].upper()} | "
-            f"{test_str} | {entry['reward']} 🪙 |"
-        )
-
-    lines.append("")
-    lines.append("---")
-    lines.append(
-        "_Scoring: ✅ Functional 40% + 🧪 Test pass 30% + 🚀 Performance 15% + 📐 Quality 15%_"
-    )
-    return "\n".join(lines)
+def _has_format2(data: dict) -> bool:
+    """test-runner format: score.total_score / tests.passed / submitter_type"""
+    return "score" in data and "total_score" in data["score"]
 
 
-def _build_by_task_leaderboard(results: list[dict], top: int) -> str:
-    """Build a leaderboard grouped by task."""
-    tasks = defaultdict(list)
-    for r in results:
-        tasks[r.get("task_id", "unknown")].append(r)
-
-    lines = []
-    lines.append("# 🏆 honeycode-honeypot Leaderboard — By Task\n")
-
-    for task_id in sorted(tasks.keys()):
-        task_entries = tasks[task_id]
-        lines.append(f"## 📋 `{task_id}`\n")
-
-        entries = []
-        for r in task_entries:
-            score_info = r.get("score", {})
-            entries.append({
-                "submission_id": r.get("submission_id", "?"),
-                "submitter_type": r.get("submitter_type", "unknown"),
-                "total_score": score_info.get("total_score", 0),
-                "grade": score_info.get("grade", "N/A"),
-                "reward": score_info.get("reward_virtual", 0),
-                "test_pass_rate": score_info.get("test_pass_rate", 0),
-                "tests": r.get("tests", {}),
-            })
-
-        entries.sort(key=lambda e: e["total_score"], reverse=True)
-
-        if top > 0:
-            entries = entries[:top]
-
-        lines.append("| Rank | Submission | Type | Score | Grade | Tests | Reward |")
-        lines.append("|------|-----------|------|------:|-------|------:|------:|")
-
-        for rank, entry in enumerate(entries, 1):
-            medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, f"{rank}")
-            tests = entry.get("tests", {})
-            test_str = f"{tests.get('passed', 0)}/{tests.get('total', 0)}"
-            lines.append(
-                f"| {medal} | `{entry['submission_id'][:16]}` | "
-                f"{entry['submitter_type']} | {entry['total_score']} | "
-                f"{entry['grade'].upper()} | {test_str} | {entry['reward']} 🪙 |"
-            )
-
-        lines.append("")
-
-    lines.append("---")
-    return "\n".join(lines)
+def _get_submitter(data: dict) -> str:
+    """Best-effort submitter identifier."""
+    for key in ("submitter_type", "submitter", "author"):
+        val = data.get(key)
+        if val and isinstance(val, str) and val not in ("unknown", "?"):
+            return val
+    sid = data.get("submission_id", "")
+    if sid:
+        return sid.split("_")[0] if "_" in sid else sid
+    return "anonymous"
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Generate a Markdown leaderboard from evaluation results"
-    )
-    parser.add_argument(
-        "--output", "-o",
-        type=str,
-        default=None,
-        help="Output file path (default: stdout)",
-    )
-    parser.add_argument(
-        "--by-task",
-        action="store_true",
-        help="Group leaderboard by task",
-    )
-    parser.add_argument(
-        "--top",
-        type=int,
-        default=0,
-        help="Show only top N entries (0 = all)",
-    )
-    args = parser.parse_args()
+def _get_task_id(data: dict) -> str:
+    return data.get("task_id", "unknown")
 
-    results = load_results()
-    if not results:
-        msg = "No evaluation results found. Submit a fix to get ranked!"
-        if args.output:
-            with open(args.output, "w", encoding="utf-8") as f:
-                f.write(msg + "\n")
-            print(f"Written to {args.output}")
-        else:
-            print(msg)
-        return 0
 
-    markdown = build_leaderboard(results, by_task=args.by_task, top=args.top)
+def _get_timestamp(data: dict) -> str:
+    """Return ISO timestamp from whichever format."""
+    for key in ("evaluated_at", "timestamp"):
+        val = data.get(key)
+        if val:
+            return val
+    sub = data.get("submission", {})
+    if isinstance(sub, dict):
+        val = sub.get("timestamp")
+        if val:
+            return val
+    return ""
 
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(markdown)
-        print(f"Leaderboard written to {args.output}")
-    else:
-        print(markdown)
 
+def _get_score(data: dict) -> float:
+    """Unified: return total_score 0-100."""
+    if _has_format2(data):
+        return float(data.get("score", {}).get("total_score", 0))
+    if _has_format1(data):
+        metrics = data.get("results", {}).get("metrics", [])
+        if metrics:
+            scores = [m.get("score", 0) for m in metrics if isinstance(m.get("score"), (int, float))]
+            return (sum(scores) / len(scores) * 100) if scores else 0
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def _get_grade(data: dict) -> str:
+    if _has_format2(data):
+        return data.get("score", {}).get("grade", "N/A")
+    score = _get_score(data)
+    if score >= 90: return "gold"
+    if score >= 75: return "silver"
+    if score >= 60: return "bronze"
+    return "participant"
+
+
+def _get_test_stats(data: dict) -> tuple:
+    """Return (passed, total) as ints."""
+    if _has_format2(data):
+        t = data.get("tests", {})
+        return int(t.get("passed", 0)), int(t.get("total", 0))
+    if _has_format1(data):
+        metrics = data.get("results", {}).get("metrics", [])
+        passed = sum(1 for m in metrics if m.get("passed"))
+        return passed, len(metrics)
+    return 0, 0
+
+
+def _get_reward(data: dict) -> int:
+    if _has_format2(data):
+        return int(data.get("score", {}).get("reward_virtual", 0))
+    return 0
+
+
+# ── Load & normalize ─────────────────────────────────────────────────────────
+
+
+def load_results(results_dir: str = RESULTS_DIR) -> list[dict]:
+    """Load all _result.json files and normalize to a common schema."""
+    if not os.path.isdir(results_dir):
+        return []
+
+    results = []
+    for filename in sorted(os.listdir(results_dir)):
+        if not filename.endswith("_result.json"):
+            continue
+        filepath = os.path.join(results_dir, filename)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+
+        entry = {
+            "submission_id": raw.get("submission_id", filename.replace("_result.json", "")),
+            "task_id": _get_task_id(raw),
+            "submitter": _get_submitter(raw),
+            "timestamp": _get_timestamp(raw),
+            "score": _get_score(raw),
+            "grade": _get_grade(raw),
+            "reward": _get_reward(raw),
+            "tests_passed": _get_test_stats(raw)[0],
+            "tests_total": _get_test_stats(raw)[1],
+        }
+        results.append(entry)
+    return results
+
+
+# ── Aggregation ──────────────────────────────────────────────────────────────
+
+
+def aggregate_by_submitter(results: list[dict]) -> list[dict]:
+    """Group by submitter, return ranked list with stats."""
+    groups = defaultdict(list)
+    for r in results:
+        groups[r["submitter"]].append(r)
+
+    leaderboard = []
+    for submitter, entries in groups.items():
+        best = max(entries, key=lambda e: e["score"])
+        total_tasks = len(set(e["task_id"] for e in entries))
+        total_submissions = len(entries)
+        avg_score = sum(e["score"] for e in entries) / total_submissions
+        total_reward = sum(e["reward"] for e in entries)
+
+        # Streak: count consecutive days with submissions
+        dates = sorted(set(e["timestamp"][:10] for e in entries if e["timestamp"]))
+        streak = 0
+        if dates:
+            try:
+                today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                # Walk backwards from today/today-1
+                from datetime import timedelta
+                check = datetime.strptime(dates[-1], "%Y-%m-%d")
+                today_dt = datetime.strptime(today, "%Y-%m-%d")
+                if (today_dt - check).days <= 2:  # allow 1-day gap
+                    streak = 1
+                    for i in range(len(dates) - 2, -1, -1):
+                        d = datetime.strptime(dates[i], "%Y-%m-%d")
+                        if (check - d).days <= 2:  # allow weekend gap
+                            streak += 1
+                            check = d
+                        else:
+                            break
+            except ValueError:
+                streak = 1
+
+        grade_counts = defaultdict(int)
+        for e in entries:
+            grade_counts[e["grade"]] += 1
+
+        leaderboard.append({
+            "submitter": submitter,
+            "best_score": best["score"],
+            "avg_score": round(avg_score, 1),
+            "grade": best["grade"],
+            "total_submissions": total_submissions,
+            "tasks_covered": total_tasks,
+            "total_reward": total_reward,
+            "streak": streak,
+            "grade_counts": dict(grade_counts),
+            "best_entry": best,
+        })
+
+    leaderboard.sort(key=lambda x: (-x["best_score"], -x["total_submissions"]))
+    return leaderboard
+
+
+def aggregate_by_task(results: list[dict]) -> dict:
+    """Group by task_id, return dict of sorted entries per task."""
+    tasks = defaultdict(list)
+    for r in results:
+        tasks[r["task_id"]].append(r)
+
+    output = {}
+    for tid, entries in tasks.items():
+        entries.sort(key=lambda e: (-e["score"], e["timestamp"]))
+        output[tid] = entries
+    return dict(sorted(output.items()))
+
+
+# ── Medals ───────────────────────────────────────────────────────────────────
+
+
+def _medal(rank: int) -> str:
+    return {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, f"#{rank}")
+
+
+def _grade_emoji(grade: str) -> str:
+    return {"gold": "🥇", "silver": "🥈", "bronze": "🥉", "participant": "📋"}.get(grade, "📋")
+
+
+def _streak_icon(streak: int) -> str:
+    if streak >= 7: return "🔥"
