@@ -74,6 +74,19 @@ jobs:
           git commit -m "evaluate: results for submission push" || echo "Nothing to commit"
           git push
 
+      - name: Regenerate leaderboard
+        run: |
+          python scripts/leaderboard.py --output LEADERBOARD.md --json-output docs/_data/leaderboard.json
+          echo "Leaderboard regenerated"
+
+      - name: Commit leaderboard
+        run: |
+          git config user.name "honeycode-bot"
+          git config user.email "bot@honeycode-honeypot.dev"
+          git add LEADERBOARD.md docs/_data/leaderboard.json 2>/dev/null || true
+          git commit -m "chore: auto-update leaderboard" || echo "Nothing to commit"
+          git push
+
       - name: Post evaluation result to Issue
         if: always()
         uses: actions/github-script@v7
