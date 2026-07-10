@@ -43,6 +43,8 @@ def load_submission(filepath: str) -> dict:
 def resolve_task_dir(task_id: str) -> str | None:
     """Find the task directory by ID under tasks/."""
     task_dir = os.path.join(REPO_ROOT, "tasks", task_id)
+    if not os.path.realpath(task_dir).startswith(os.path.realpath(os.path.join(REPO_ROOT, "tasks"))):
+        return None
     if os.path.isdir(task_dir):
         return task_dir
     # Try scanning for matching directory name
